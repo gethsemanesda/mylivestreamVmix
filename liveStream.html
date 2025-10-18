@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Song Management Ticker Prototype (Persistent)</title>
+    <style>
+        /* CRITICAL: Transparent background for overlay use in streaming software like OBS/vMix */
+        html, body {
+            background-color: transparent !important;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            height: 100%;
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: flex-end; /* Keep the output at the bottom */
+        }
+
+        /* The input control panel */
+        #control-panel {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            padding: 10px;
+            background: rgba(255, 255, 255, 0.98);
+            box-shadow: 0 2px 5px rgba(0,0,0,0.3);
+            z-index: 1000;
+            box-sizing: border-box; 
+            max-height: 90vh; 
+            overflow-y: auto;
+        }
+        
+        /* General group styling */
+        .control-group {
+            display: flex;
+            gap: 10px;
+            width: 100%;
+            margin-bottom: 10px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .section-header {
+            width: 100%;
+            margin: 5px 0;
+            font-weight: bold;
+            color: #333;
+            border-bottom: 1px solid #ccc;
+            padding-bottom: 3px;
+        }
+
+        /* Library Section */
+        #song-select {
+            padding: 8px;
+            font-size: 1em;
+            flex-grow: 1;
+            border: 1px solid #ccc;
+        }
+        
+        #load-btn, #add-song-btn {
+            padding: 8px 12px;
+            font-size: 1em;
+            cursor: pointer;
+            border: none;
+            border-radius: 4px;
+            color: white;
+            font-weight: bold;
+        }
+
+        #load-btn {
+            background-color: #007bff; /* Blue for loading from library */
+        }
+
+        /* New Song Section */
+        #new-song-title-input {
+            flex-grow: 1;
+            padding: 8px;
+            border: 1px solid #ccc;
+            font-size: 1em;
+        }
+
+        #new-song-lyrics-input {
+            width: 100%;
+            padding: 8px;
+            border: 1px solid #ccc;
+            font-size: 1em;
+            resize: vertical; 
+            box-sizing: border-box;
+            min-height: 80px;
+        }
+
+        #add-song-btn {
+            background-color: #28a745; /* Green for adding a new song */
+        }
+
+        /* Ticker Action Buttons */
+        .action-buttons button {
+            padding: 8px 12px;
+            font-size: 1em;
+            cursor: pointer;
+            border: none;
+            border-radius: 4px;
+            color: white;
+            font-weight: bold;
+            flex-grow: 1;
+        }
+
+        #next-slide-btn {
+            background-color: #ff9800; /* Orange - Next Slide */
+        }
+
+        #clear-btn {
+            background-color: #f44336; /* Red - Clear */
+        }
+
+        /* Output and Status */
+        #live-lyrics-container {
+            position: absolute;
+            bottom: 5vh; 
+            width: 90%;
+            max-width: 1200px;
+            text-align: center;
+            padding: 10px 20px;
+            pointer-events: none; 
+        }
+
+        #live-lyrics {
+            font-family: 'Arial', sans-serif;
+            font-size: 3.5vw; 
+            font-weight: 900;
+            color: #ffffff;
+            text-shadow: 
+                -2px -2px 0 #000, 2px -2px 0 #000,
+                -2px 2px 0 #000, 2px 2px 0 #000;
+            transition: opacity 0.5s ease;
+            opacity: 0; 
+        }
+        
+        #slide-status {
+            font-size: 0.9em;
+            color: #666;
+            margin-left: 10px;
+        }
+
+        #lyrics-input {
+            flex-grow: 1; 
+            padding: 8px;
+            border: 1px solid #ccc;
+            font-size: 1em;
+            resize: vertical; 
+            width: 100%;
+            box-sizing: border-box;
+            margin-bottom: 10px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="control-panel">
+        
+        <div class="section-header">Song Library (Loaded/Saved Locally)</div>
+        <div class="control-group">
+            <select id="song-select">
+                </select>
+            <button id="load-btn">Load Song</button>
+            <span id="slide-status">No song loaded</span>
+        </div>
+
+        <div class="section-header">Add New Song (Paste lyrics and save to local storage)</div>
+        <div class="control-group">
+            <input type="text" id="new-song-title-input" placeholder="Enter New Song Title" />
+            <button id="add-song-btn">Save Song</button>
+        </div>
+        <textarea id="new-song-lyrics-input" placeholder="Paste all lyrics here. Use a blank line (two enters) to separate SLIDES/VERSES." rows="4"></textarea>
+
+        <div class="section-header">Live Presentation Controls</div>
+        <div class="control-group action-buttons">
+            <button id="next-slide-btn">Next Slide (Spacebar)</button>
+            <button id="clear-btn">Clear Screen (Esc)</button>
+        </div>
+
+        <div class="section-header">Current Song Content (Read Only)</div>
+        <textarea id="lyrics-input" placeholder="Full Song Content" rows="3" readonly></textarea>
+    </div>
+
+    <div id="live-lyrics-container">
+        <div id="live-lyrics"></div>
+    </div>
+
+    <script>
+        // --- 1. THE SONG LIBRARY ---
+        // Default songs used ONLY if no songs are found in localStorage.
+        const defaultSongLibrary = [
+            {
+                title: "Amazing Grace (Default)",
+                lyrics: [
+                    "Amazing grace! How sweet the sound",
+                    "That saved a wretch like me!",
+                    "I once was lost, but now am found,",
+                    "Was blind, but now I see.",
+                    "" 
+                ]
+            },
+            {
+                title: "How Great Thou Art (Default)",
+                lyrics: [
+                    "O Lord my God, when I in awesome wonder",
+                    "Consider all the worlds Thy hands have made.",
+                    "Then sings my soul, My Saviour God, to Thee,",
+                    "How great Thou art, How great Thou art!",
+                    ""
+                ]
+            },
+        ];
+        
+        // This will hold the active, persistent library
+        let songLibrary = [];
+
+        // --- 2. GLOBAL STATE ---
+        let currentSongSlides = [];
+        let currentSlideIndex = -1; 
+        let songTitle = "";
+        const STORAGE_KEY = 'videoPsalmPrototypeLibrary'; // Key for localStorage
+
+        // --- 3. GET DOM ELEMENTS ---
+        const songSelect = document.getElementById('song-select');
+        const loadBtn = document.getElementById('load-btn');
+        const input = document.getElementById('lyrics-input'); // Read-only view
+        const output = document.getElementById('live-lyrics');
+        const nextSlideBtn = document.getElementById('next-slide-btn');
+        const clearBtn = document.getElementById('clear-btn');
+        const slideStatus = document.getElementById('slide-status');
+        
+        // New Song Management Elements
+        const newSongTitleInput = document.getElementById('new-song-title-input');
+        const newSongLyricsInput = document.getElementById('new-song-lyrics-input');
+        const addSongBtn = document.getElementById('add-song-btn');
+        
+        // --- 4. PERSISTENCE FUNCTIONS ---
+        
+        function loadLibrary() {
+            try {
+                const savedData = localStorage.getItem(STORAGE_KEY);
+                if (savedData) {
+                    songLibrary = JSON.parse(savedData);
+                } else {
+                    // Use defaults if nothing is saved
+                    songLibrary = defaultSongLibrary;
+                }
+            } catch (error) {
+                console.error("Error loading library from localStorage:", error);
+                songLibrary = defaultSongLibrary;
+            }
+        }
+        
+        function saveLibrary() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(songLibrary));
+            } catch (error) {
+                console.error("Error saving library to localStorage:", error);
+                alert("Warning: Could not save song library. Changes may be lost on refresh.");
+            }
+        }
+
+        // --- 5. CORE TICKET FUNCTIONS ---
+
+        function updateStatus() {
+            let total = currentSongSlides.length;
+            let current = currentSlideIndex + 1;
+            
+            if (currentSlideIndex === -1) {
+                slideStatus.textContent = "No song loaded";
+            } else if (currentSlideIndex >= total -1 ) {
+                 slideStatus.textContent = songTitle + ` | END of song.`;
+            } else {
+                slideStatus.textContent = songTitle + ` | Slide ${current} / ${total}`;
+            }
+        }
+
+        function displaySlide(text) {
+            output.innerHTML = text.replace(/\n/g, '<br>');
+            output.style.opacity = text.trim() === "" ? 0 : 1; 
+        }
+
+        function advanceSlide() {
+            if (currentSlideIndex < currentSongSlides.length - 1) {
+                currentSlideIndex++;
+                let nextSlideText = currentSongSlides[currentSlideIndex];
+                displaySlide(nextSlideText);
+                updateStatus();
+            } else {
+                clearLyric(true);
+            }
+        }
+
+        function clearLyric(clearState = false) {
+            output.style.opacity = 0; 
+            setTimeout(() => {
+                output.innerHTML = '';
+            }, 500);
+            
+            if (clearState) {
+                currentSlideIndex = -1;
+                currentSongSlides = [];
+                songTitle = "";
+                input.value = "";
+                updateStatus();
+            }
+        }
+        
+        // --- 6. LIBRARY MANAGEMENT FUNCTIONS ---
+
+        function populateLibrary() {
+            // Clear existing options
+            songSelect.innerHTML = ''; 
+
+            let defaultOption = document.createElement('option');
+            defaultOption.value = "";
+            defaultOption.textContent = "-- Select a Song --";
+            songSelect.appendChild(defaultOption);
+
+            songLibrary.forEach((song, index) => {
+                let option = document.createElement('option');
+                option.value = index;
+                option.textContent = song.title;
+                songSelect.appendChild(option);
+            });
+        }
+        
+        function loadSong() {
+            const selectedIndex = songSelect.value;
+            if (selectedIndex === "") return;
+
+            const song = songLibrary[parseInt(selectedIndex)];
+            currentSongSlides = song.lyrics;
+            songTitle = song.title;
+            currentSlideIndex = -1; 
+            
+            // Display the full song in the read-only box
+            input.value = song.lyrics.join('\n\n--- SLIDE BREAK ---\n\n');
+            
+            // Auto-advance to the first slide
+            advanceSlide(); 
+        }
+
+        function addNewSong() {
+            const title = newSongTitleInput.value.trim();
+            const lyricsText = newSongLyricsInput.value.trim();
+
+            if (!title || !lyricsText) {
+                alert("Please enter both a title and lyrics.");
+                return;
+            }
+
+            // Split the input text into "slides" based on one or more blank lines (two newlines)
+            const slides = lyricsText.split(/\n\s*\n/g).map(s => s.trim());
+            
+            // Add a final blank slide for a clean transition out
+            slides.push(""); 
+
+            const newSong = {
+                title: title,
+                // Filter out any slides that are purely empty strings from the split
+                lyrics: slides.filter(s => s.length > 0) 
+            };
+
+            // Add the new song to the in-memory library
+            songLibrary.push(newSong);
+
+            // *** SAVE THE LIBRARY TO LOCAL STORAGE ***
+            saveLibrary();
+
+            // Update the dropdown list
+            populateLibrary();
+
+            // Select and load the newly added song immediately
+            songSelect.value = songLibrary.length - 1;
+            loadSong();
+
+            // Clear the input fields
+            newSongTitleInput.value = "";
+            newSongLyricsInput.value = "";
+            alert(`Song "${title}" saved successfully and will persist across sessions!`);
+        }
+
+        // --- 7. INITIALIZATION ---
+        
+        // 1. Load data from localStorage
+        loadLibrary(); 
+        
+        // 2. Populate the UI
+        populateLibrary();
+        
+        // 3. Set up Event Listeners
+        loadBtn.addEventListener('click', loadSong);
+        addSongBtn.addEventListener('click', addNewSong);
+
+        nextSlideBtn.addEventListener('click', advanceSlide);
+        clearBtn.addEventListener('click', () => clearLyric(true));
+        
+        // Keyboard shortcuts
+        document.addEventListener('keydown', (e) => {
+            // Spacebar or Right Arrow for Next Slide
+            if (e.key === ' ' || e.key === 'ArrowRight') {
+                // Prevent spacebar from scrolling the browser window
+                e.preventDefault(); 
+                advanceSlide();
+            }
+            // Escape key for Clear Screen
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                clearLyric(true);
+            }
+        });
+    </script>
+
+</body>
+</html>
